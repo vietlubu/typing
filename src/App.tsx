@@ -7,7 +7,7 @@ import { TopNav } from './components/TopNav';
 import { TypingArena } from './components/TypingArena';
 import { getNextLesson } from './data/curriculum';
 import { generateDrillLesson, type DrillOptions } from './engine/drillGenerator';
-import { playKeySound } from './engine/sound';
+import { playKeySound, unlockAudio } from './engine/sound';
 import {
   createEmptyProgress,
   loadProgress,
@@ -51,6 +51,20 @@ export default function App() {
   useEffect(() => {
     saveProgress(progress);
   }, [progress]);
+
+  // Pre-unlock Web Audio on user gesture while sound is enabled
+  useEffect(() => {
+    if (settings.soundProfile === 'off') return;
+    const handleUnlock = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, [settings.soundProfile]);
 
   const handleUpdateSettings = useCallback((patch: Partial<UserSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));

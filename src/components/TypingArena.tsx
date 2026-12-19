@@ -238,7 +238,7 @@ export function TypingArena({
       finalKeyStats: Record<string, KeyStats>,
     ) => {
       const now = Date.now();
-      const durationMs = Math.max(400, now - (stateRef.current.startedAt ?? startedAt ?? now));
+      const durationMs = Math.max(400, now - (stateRef.current.startedAt ?? now));
       const durationSec = Math.round(durationMs / 100) / 10;
       const wpm = calculateNetWpm(finalCharsTyped, durationMs);
       const rawWpm = calculateRawWpm(finalTotalKeys, durationMs);
@@ -266,7 +266,7 @@ export function TypingArena({
       setCompletedSession(session);
       onCompleteSession(session, finalKeyStats, !lesson.isCustomDrill);
     },
-    [lesson, onCompleteSession, settings.soundProfile, settings.soundVolume, startedAt],
+    [lesson, onCompleteSession, settings.soundProfile, settings.soundVolume],
   );
 
   // Determine the next target character to highlight on SplitKeyboard
@@ -728,35 +728,28 @@ export function TypingArena({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    charStatuses,
     completedSession,
-    correctHits,
-    cursor,
-    errorHits,
     finishLesson,
     flashKeyFeedback,
     isCode,
     isVietnamese,
     resetRun,
-    sessionKeyStats,
     settings.emulateColemakFromQwerty,
     settings.errorMode,
     settings.soundProfile,
     settings.soundVolume,
     settings.vietnameseMode,
-    startedAt,
     text,
-    totalKeys,
-    viComposed,
-    viRaw,
     viTokens,
-    viWordIdx,
-    viWordResults,
   ]);
 
   // Commit handler for OS IME Vietnamese mode
   const handleImeInputChange = (val: string) => {
-    if (startedAt === null) setStartedAt(Date.now());
+    if (stateRef.current.startedAt === null) {
+      const now = Date.now();
+      stateRef.current.startedAt = now;
+      setStartedAt(now);
+    }
     setViImeValue(val);
 
     if (isComposingRef.current) return;
@@ -902,13 +895,14 @@ export function TypingArena({
           <button
             type="button"
             className={`seg-btn ${settings.errorMode === 'flow' ? 'active' : ''}`}
-            onClick={() => {
+            onClick={(e) => {
               stateRef.current.pendingWrongChar = null;
               stateRef.current.viNeedsBackspace = false;
               setPendingWrongChar(null);
               setViNeedsBackspace(false);
               setCurrentError(false);
               onUpdateSettings({ errorMode: 'flow' });
+              e.currentTarget.blur();
             }}
             title="Gõ tiếp như thực tế, dùng Backspace (hoặc Alt/Ctrl+Backspace) để xóa sửa lỗi"
           >
@@ -917,13 +911,14 @@ export function TypingArena({
           <button
             type="button"
             className={`seg-btn ${settings.errorMode === 'must-backspace' ? 'active' : ''}`}
-            onClick={() => {
+            onClick={(e) => {
               stateRef.current.pendingWrongChar = null;
               stateRef.current.viNeedsBackspace = false;
               setPendingWrongChar(null);
               setViNeedsBackspace(false);
               setCurrentError(false);
               onUpdateSettings({ errorMode: 'must-backspace' });
+              e.currentTarget.blur();
             }}
             title="Khi gõ sai phải nhấn Backspace xóa ký tự lỗi rồi mới gõ tiếp được"
           >
@@ -933,7 +928,10 @@ export function TypingArena({
             <button
               type="button"
               className="seg-btn active"
-              onClick={() => onUpdateSettings({ errorMode: 'stop-on-error' })}
+              onClick={(e) => {
+                onUpdateSettings({ errorMode: 'stop-on-error' });
+                e.currentTarget.blur();
+              }}
               title="Chế độ cũ: gõ đè lại trực tiếp không cần xóa"
             >
               Gõ đè (cũ)
@@ -946,9 +944,10 @@ export function TypingArena({
               <button
                 type="button"
                 className={`seg-btn ${settings.vietnameseMode === 'telex' ? 'active' : ''}`}
-                onClick={() => {
+                onClick={(e) => {
                   onUpdateSettings({ vietnameseMode: 'telex' });
                   resetRun();
+                  e.currentTarget.blur();
                 }}
               >
                 <Languages size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
@@ -957,9 +956,10 @@ export function TypingArena({
               <button
                 type="button"
                 className={`seg-btn ${settings.vietnameseMode === 'ime' ? 'active' : ''}`}
-                onClick={() => {
+                onClick={(e) => {
                   onUpdateSettings({ vietnameseMode: 'ime' });
                   resetRun();
+                  e.currentTarget.blur();
                 }}
               >
                 IME hệ thống
@@ -978,7 +978,10 @@ export function TypingArena({
           <button
             type="button"
             className={`icon-btn ${settings.showKeyboard ? 'active' : ''}`}
-            onClick={() => onUpdateSettings({ showKeyboard: !settings.showKeyboard })}
+            onClick={(e) => {
+              onUpdateSettings({ showKeyboard: !settings.showKeyboard });
+              e.currentTarget.blur();
+            }}
             title="Ẩn/hiện bàn phím ảo Split"
           >
             <Keyboard size={15} />
@@ -986,11 +989,14 @@ export function TypingArena({
           <button
             type="button"
             className={`icon-btn ${settings.soundProfile !== 'off' ? 'active' : ''}`}
-            onClick={() =>
-              onUpdateSettings({
-                soundProfile: settings.soundProfile === 'off' ? 'thock' : 'off',
-              })
-            }
+            onClick={(e) => {
+              const next = settings.soundProfile === 'off' ? 'thock' : 'off';
+              onUpdateSettings({ soundProfile: next });
+              if (next !== 'off') {
+                playKeySound(next, settings.soundVolume);
+              }
+              e.currentTarget.blur();
+            }}
             title="Bật/tắt âm thanh gõ"
           >
             {settings.soundProfile === 'off' ? <VolumeX size={15} /> : <Volume2 size={15} />}
@@ -998,7 +1004,10 @@ export function TypingArena({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={resetRun}
+            onClick={(e) => {
+              resetRun();
+              e.currentTarget.blur();
+            }}
             title="Làm lại bài (Tab hoặc Esc)"
           >
             <RotateCcw size={13} />
@@ -1178,7 +1187,23 @@ export function TypingArena({
               if (e.key === 'Escape') {
                 e.preventDefault();
                 resetRun();
+                return;
               }
+              const isWordDelete = (e.altKey || e.ctrlKey) && !e.metaKey && e.key === 'Backspace';
+              if (!isWordDelete && (e.ctrlKey || e.metaKey || e.altKey)) return;
+              if (
+                e.key === 'Shift' ||
+                e.key === 'Control' ||
+                e.key === 'Alt' ||
+                e.key === 'Meta' ||
+                e.key === 'CapsLock' ||
+                e.key === 'Tab' ||
+                e.key === ' ' ||
+                e.key === 'Enter'
+              ) {
+                return;
+              }
+              playKeySound(settings.soundProfile, settings.soundVolume);
             }}
           />
         )}

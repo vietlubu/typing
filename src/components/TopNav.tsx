@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -51,7 +51,7 @@ export function TopNav({
     };
   }, []);
 
-  const handleSoundClick = () => {
+  const handleSoundClick = (e: MouseEvent<HTMLButtonElement>) => {
     onCycleSound();
     setShowSoundFeedback(true);
     setSoundFeedbackKey((k) => k + 1);
@@ -62,6 +62,7 @@ export function TopNav({
       setShowSoundFeedback(false);
       soundTimerRef.current = null;
     }, 1650);
+    e.currentTarget.blur();
   };
 
   return (

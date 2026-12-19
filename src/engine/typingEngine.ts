@@ -1,4 +1,4 @@
-import type { KeyStats } from '../types';
+import type { CharStatus, KeyStats, ViWordResult } from '../types';
 
 export const MAX_LATENCY_SAMPLE_MS = 2500;
 
@@ -219,4 +219,37 @@ export function formatDuration(seconds: number): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function resolveTypedCharStatus(
+  isCorrect: boolean,
+  hadPriorError: boolean,
+): 'correct' | 'corrected' | 'error' {
+  if (!isCorrect) return 'error';
+  return hadPriorError ? 'corrected' : 'correct';
+}
+
+export function resolveViWordResult(
+  isMatch: boolean,
+  hadPriorError: boolean,
+): 'ok' | 'corrected' | 'err' {
+  if (!isMatch) return 'err';
+  return hadPriorError ? 'corrected' : 'ok';
+}
+
+export function getCharClasses(
+  char: string,
+  status: CharStatus,
+  isCurrent: boolean,
+  currentError: boolean,
+): string[] {
+  const classes = ['ch'];
+  if (status === 'correct') classes.push('ch-correct');
+  else if (status === 'corrected') classes.push('ch-corrected');
+  else if (status === 'error') classes.push('ch-error');
+  else if (status === 'indent') classes.push('ch-indent');
+  if (isCurrent) classes.push(currentError ? 'ch-current-error' : 'ch-current');
+  if (char === ' ') classes.push('ch-space');
+  if (char === '\n') classes.push('ch-newline');
+  return classes;
 }

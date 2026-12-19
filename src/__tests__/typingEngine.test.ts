@@ -4,9 +4,12 @@ import {
   calculateAccuracy,
   calculateNetWpm,
   calculateStars,
+  getCharClasses,
   getStarHint,
   getWeakestKeys,
   recordKeySample,
+  resolveTypedCharStatus,
+  resolveViWordResult,
   skipLeadingIndentation,
 } from '../engine/typingEngine';
 import { calculateStreak } from '../engine/storage';
@@ -239,5 +242,32 @@ describe('typingEngine & Colemak-DH Matrix remapper', () => {
     expect(calculateStreak(['2026-12-17', '2026-12-18', '2026-12-19'], today)).toBe(3);
     expect(calculateStreak(['2026-12-17', '2026-12-18'], today)).toBe(2);
     expect(calculateStreak(['2026-12-10'], today)).toBe(0);
+  });
+});
+
+describe('3-state highlight status & class helpers', () => {
+  it('resolves typed char statuses (correct / error / corrected)', () => {
+    expect(resolveTypedCharStatus(true, false)).toBe('correct');
+    expect(resolveTypedCharStatus(false, false)).toBe('error');
+    expect(resolveTypedCharStatus(false, true)).toBe('error');
+    expect(resolveTypedCharStatus(true, true)).toBe('corrected');
+  });
+
+  it('resolves Vietnamese word results (ok / err / corrected)', () => {
+    expect(resolveViWordResult(true, false)).toBe('ok');
+    expect(resolveViWordResult(false, false)).toBe('err');
+    expect(resolveViWordResult(false, true)).toBe('err');
+    expect(resolveViWordResult(true, true)).toBe('corrected');
+  });
+
+  it('builds expected CSS class lists for all char states and whitespace', () => {
+    expect(getCharClasses('a', null, false, false)).toEqual(['ch']);
+    expect(getCharClasses('a', null, true, false)).toEqual(['ch', 'ch-current']);
+    expect(getCharClasses('a', null, true, true)).toEqual(['ch', 'ch-current-error']);
+    expect(getCharClasses('a', 'correct', false, false)).toEqual(['ch', 'ch-correct']);
+    expect(getCharClasses('a', 'error', false, false)).toEqual(['ch', 'ch-error']);
+    expect(getCharClasses('a', 'corrected', false, false)).toEqual(['ch', 'ch-corrected']);
+    expect(getCharClasses(' ', 'indent', false, false)).toEqual(['ch', 'ch-indent', 'ch-space']);
+    expect(getCharClasses('\n', 'correct', false, false)).toEqual(['ch', 'ch-correct', 'ch-newline']);
   });
 });

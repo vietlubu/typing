@@ -25,6 +25,9 @@
 
   --ok: #5bc28c;
   --ok-soft: rgba(91, 194, 140, 0.16);
+  --ok-tint: rgba(91, 194, 140, 0.12);
+  --corrected: #f5923e;
+  --corrected-soft: rgba(245, 146, 62, 0.18);
   --err: #e46b6b;
   --err-soft: rgba(228, 107, 107, 0.18);
   --warn: #e09c46;
@@ -88,6 +91,9 @@
 
   --ok: #257a4f;
   --ok-soft: rgba(37, 122, 79, 0.12);
+  --ok-tint: rgba(37, 122, 79, 0.11);
+  --corrected: #d46510;
+  --corrected-soft: rgba(212, 101, 16, 0.14);
   --err: #bf3939;
   --err-soft: rgba(191, 57, 57, 0.12);
   --warn: #b06712;
@@ -1030,8 +1036,26 @@ button {
   transition: color 60ms ease, background-color 60ms ease;
 }
 
+.ch-space {
+  display: inline-block;
+  min-width: 0.58em;
+}
+
+.ch-newline {
+  display: inline-block;
+  padding: 0 3px;
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+
 .ch-correct {
-  color: var(--text);
+  color: var(--ok);
+  background: var(--ok-tint);
+}
+
+.ch-corrected {
+  color: var(--corrected);
+  background: var(--corrected-soft);
 }
 
 .ch-indent {
@@ -1048,7 +1072,7 @@ button {
 }
 
 .ch-current {
-  color: var(--accent-strong);
+  color: var(--text);
   background: var(--accent-soft);
   border-bottom: 3px solid var(--accent);
   animation: caretPulse 1.1s ease-in-out infinite;
@@ -1058,18 +1082,6 @@ button {
   color: var(--err);
   background: var(--err-soft);
   border-bottom: 3px solid var(--err);
-}
-
-.ch-space {
-  display: inline-block;
-  min-width: 0.58em;
-}
-
-.ch-newline {
-  display: inline-block;
-  padding: 0 3px;
-  font-size: 0.8em;
-  color: var(--text-muted);
 }
 
 @keyframes caretPulse {
@@ -1185,11 +1197,18 @@ button {
 }
 
 .vi-word.done {
-  color: var(--text);
+  color: var(--ok);
+  background: var(--ok-tint);
+}
+
+.vi-word.done-corrected {
+  color: var(--corrected);
+  background: var(--corrected-soft);
 }
 
 .vi-word.done-err {
   color: var(--err);
+  background: var(--err-soft);
   text-decoration: underline;
   text-decoration-color: var(--err);
   text-underline-offset: 4px;
@@ -1197,8 +1216,14 @@ button {
 
 .vi-word.active {
   background: var(--accent-soft);
-  color: var(--accent-strong);
+  color: var(--text);
   border-bottom: 2px solid var(--accent);
+}
+
+.vi-word.active-err {
+  background: var(--err-soft);
+  color: var(--err);
+  border-bottom: 2px solid var(--err);
 }
 
 .vi-word-buffer {

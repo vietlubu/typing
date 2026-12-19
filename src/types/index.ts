@@ -24,6 +24,10 @@ export type ThemeMode = 'dark' | 'light';
 
 export type LessonMode = 'standard' | 'code' | 'vietnamese';
 
+export type CharStatus = 'correct' | 'corrected' | 'error' | 'indent' | null;
+
+export type ViWordResult = 'ok' | 'corrected' | 'err' | null;
+
 export type ActiveRoute = 'curriculum' | 'practice' | 'stats' | 'arena';
 
 export type HandSide = 'left' | 'right';

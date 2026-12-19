@@ -22,11 +22,14 @@ import {
   calculateRawWpm,
   calculateStars,
   formatDuration,
+  getCharClasses,
   getWeakestKeys,
   recordKeySample,
+  resolveTypedCharStatus,
+  resolveViWordResult,
   skipLeadingIndentation,
 } from '../engine/typingEngine';
-import type { KeyStats, Lesson, SessionRecord, UserSettings } from '../types';
+import type { CharStatus, KeyStats, Lesson, SessionRecord, UserSettings, ViWordResult } from '../types';
 import { LessonCompleteModal } from './LessonCompleteModal';
 import { SplitKeyboard } from './SplitKeyboard';
 
@@ -67,7 +70,7 @@ export function TypingArena({
 
   // Shared typing state
   const [cursor, setCursor] = useState(0);
-  const [charStatuses, setCharStatuses] = useState<Array<'correct' | 'error' | 'indent' | null>>(
+  const [charStatuses, setCharStatuses] = useState<Array<CharStatus>>(
     () => new Array(text.length).fill(null),
   );
   const [typedChars, setTypedChars] = useState<Array<string | null>>(
@@ -90,7 +93,7 @@ export function TypingArena({
   const [viComposed, setViComposed] = useState('');
   const [viRaw, setViRaw] = useState('');
   const [viNeedsBackspace, setViNeedsBackspace] = useState(false);
-  const [viWordResults, setViWordResults] = useState<Array<'ok' | 'err' | null>>(
+  const [viWordResults, setViWordResults] = useState<Array<ViWordResult>>(
     () => new Array(viTokens.length).fill(null),
   );
   const [viWordBuffers, setViWordBuffers] = useState<Array<{ raw: string; composed: string }>>(
@@ -111,8 +114,9 @@ export function TypingArena({
   // Synced mutable ref so ultra-fast rolls (<16ms) never read stale React closures
   const stateRef = useRef({
     cursor: 0,
-    charStatuses: new Array<'correct' | 'error' | 'indent' | null>(text.length).fill(null),
+    charStatuses: new Array<CharStatus>(text.length).fill(null),
     typedChars: new Array<string | null>(text.length).fill(null),
+    everErrored: new Array<boolean>(text.length).fill(false),
     pendingWrongChar: null as string | null,
     startedAt: null as number | null,
     correctHits: 0,
@@ -123,7 +127,8 @@ export function TypingArena({
     viComposed: '',
     viRaw: '',
     viNeedsBackspace: false,
-    viWordResults: new Array<'ok' | 'err' | null>(viTokens.length).fill(null),
+    viWordResults: new Array<ViWordResult>(viTokens.length).fill(null),
+    viWordHadError: new Array<boolean>(viTokens.length).fill(false),
     viWordBuffers: new Array<{ raw: string; composed: string }>(viTokens.length).fill({
       raw: '',
       composed: '',
@@ -132,10 +137,12 @@ export function TypingArena({
 
   // Reset all state when lesson changes
   const resetRun = useCallback(() => {
-    const emptyStatuses = new Array<'correct' | 'error' | 'indent' | null>(lesson.text.length).fill(null);
+    const emptyStatuses = new Array<CharStatus>(lesson.text.length).fill(null);
     const emptyTyped = new Array<string | null>(lesson.text.length).fill(null);
+    const emptyEverErrored = new Array<boolean>(lesson.text.length).fill(false);
     const viCount = isVietnamese ? tokenizeVietnameseText(lesson.text).length : 0;
-    const emptyViResults = new Array<'ok' | 'err' | null>(viCount).fill(null);
+    const emptyViResults = new Array<ViWordResult>(viCount).fill(null);
+    const emptyViHadError = new Array<boolean>(viCount).fill(false);
     const emptyViBuffers = new Array<{ raw: string; composed: string }>(viCount).fill({
       raw: '',
       composed: '',
@@ -144,6 +151,7 @@ export function TypingArena({
       cursor: 0,
       charStatuses: emptyStatuses,
       typedChars: emptyTyped,
+      everErrored: emptyEverErrored,
       pendingWrongChar: null,
       startedAt: null,
       correctHits: 0,
@@ -155,6 +163,7 @@ export function TypingArena({
       viRaw: '',
       viNeedsBackspace: false,
       viWordResults: emptyViResults,
+      viWordHadError: emptyViHadError,
       viWordBuffers: emptyViBuffers,
     };
     setCursor(0);
@@ -330,6 +339,8 @@ export function TypingArena({
         return;
       }
 
+      if (e.isComposing || e.key === 'Process' || e.key === 'Unidentified') return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
         resetRun();
@@ -425,7 +436,10 @@ export function TypingArena({
         const typedChar = mapKeyboardEventToChar(e, settings.emulateColemakFromQwerty);
 
         if (typedChar === ' ' || typedChar === 'Enter') {
-          const isMatch = st.viComposed === token.word;
+          const isMatch = st.viComposed.normalize('NFC') === token.word.normalize('NFC');
+          if (!isMatch) {
+            st.viWordHadError[st.viWordIdx] = true;
+          }
           if (!isMatch && settings.errorMode !== 'flow') {
             playErrorSound(settings.soundProfile, settings.soundVolume);
             flashKeyFeedback(' ', false);
@@ -446,7 +460,10 @@ export function TypingArena({
           lastKeyTimeRef.current = now;
 
           const nextResults = [...st.viWordResults];
-          nextResults[st.viWordIdx] = isMatch ? 'ok' : 'err';
+          nextResults[st.viWordIdx] = resolveViWordResult(
+            isMatch,
+            Boolean(st.viWordHadError[st.viWordIdx]),
+          );
           const nextBuffers = [...st.viWordBuffers];
           nextBuffers[st.viWordIdx] = { raw: st.viRaw, composed: st.viComposed };
           st.viWordResults = nextResults;
@@ -489,10 +506,16 @@ export function TypingArena({
         const nextRaw = st.viRaw + typedChar;
         const nextComposed = applyTelexKey(st.viComposed, typedChar);
         const expectedStep = getNextTelexHintKey(token.word, st.viComposed, st.viRaw);
+        const canonical = wordToTelexSequence(token.word);
         const stepOk =
           nextComposed === token.word ||
           token.word.startsWith(nextComposed) ||
+          canonical.toLowerCase().startsWith(nextRaw.toLowerCase()) ||
           (expectedStep !== null && typedChar === expectedStep);
+
+        if (!stepOk) {
+          st.viWordHadError[st.viWordIdx] = true;
+        }
 
         playKeySound(settings.soundProfile, settings.soundVolume);
         flashKeyFeedback(typedChar, stepOk);
@@ -515,9 +538,15 @@ export function TypingArena({
         setCurrentError(!stepOk);
 
         // Auto-finish on the last word once composed matches exactly
-        if (st.viWordIdx === viTokens.length - 1 && nextComposed === token.word) {
+        if (
+          st.viWordIdx === viTokens.length - 1 &&
+          nextComposed.normalize('NFC') === token.word.normalize('NFC')
+        ) {
           const nextResults = [...st.viWordResults];
-          nextResults[st.viWordIdx] = 'ok';
+          nextResults[st.viWordIdx] = resolveViWordResult(
+            true,
+            Boolean(st.viWordHadError[st.viWordIdx]),
+          );
           st.viWordResults = nextResults;
           setViWordResults(nextResults);
           finishLesson(st.correctHits, st.errorHits, st.totalKeys, text.length, nextStats);
@@ -533,6 +562,13 @@ export function TypingArena({
         if (st.pendingWrongChar !== null) {
           st.pendingWrongChar = null;
           setPendingWrongChar(null);
+          setCurrentError(false);
+          flashKeyFeedback('Backspace', true);
+          playKeySound(settings.soundProfile, settings.soundVolume);
+          return;
+        }
+
+        if (settings.errorMode === 'stop-on-error') {
           setCurrentError(false);
           flashKeyFeedback('Backspace', true);
           playKeySound(settings.soundProfile, settings.soundVolume);
@@ -624,7 +660,10 @@ export function TypingArena({
 
         const nextStatuses = [...st.charStatuses];
         const nextTyped = [...st.typedChars];
-        nextStatuses[st.cursor] = 'correct';
+        nextStatuses[st.cursor] = resolveTypedCharStatus(
+          true,
+          Boolean(st.everErrored[st.cursor]),
+        );
         nextTyped[st.cursor] = typedChar;
         let nextCursor = st.cursor + 1;
 
@@ -648,6 +687,7 @@ export function TypingArena({
           finishLesson(st.correctHits, st.errorHits, st.totalKeys, text.length, nextStats);
         }
       } else {
+        st.everErrored[st.cursor] = true;
         playErrorSound(settings.soundProfile, settings.soundVolume);
         flashKeyFeedback(typedChar, false);
 
@@ -729,9 +769,16 @@ export function TypingArena({
         setViImeValue('');
         return;
       }
-      const isMatch = word === token.word;
+      const isMatch = word.normalize('NFC') === token.word.normalize('NFC');
+      if (!isMatch) {
+        stateRef.current.viWordHadError[viWordIdx] = true;
+      }
       const nextResults = [...viWordResults];
-      nextResults[viWordIdx] = isMatch ? 'ok' : 'err';
+      nextResults[viWordIdx] = resolveViWordResult(
+        isMatch,
+        Boolean(stateRef.current.viWordHadError[viWordIdx]),
+      );
+      stateRef.current.viWordResults = nextResults;
       setViWordResults(nextResults);
 
       const nextCorrect = correctHits + (isMatch ? word.length : 0);
@@ -750,9 +797,16 @@ export function TypingArena({
       } else {
         setViWordIdx(viWordIdx + 1);
       }
-    } else if (viWordIdx === viTokens.length - 1 && val === token.word) {
+    } else if (
+      viWordIdx === viTokens.length - 1 &&
+      val.normalize('NFC') === token.word.normalize('NFC')
+    ) {
       const nextResults = [...viWordResults];
-      nextResults[viWordIdx] = 'ok';
+      nextResults[viWordIdx] = resolveViWordResult(
+        true,
+        Boolean(stateRef.current.viWordHadError[viWordIdx]),
+      );
+      stateRef.current.viWordResults = nextResults;
       setViWordResults(nextResults);
       const nextCorrect = correctHits + val.length;
       const nextTotal = totalKeys + val.length;
@@ -1026,23 +1080,26 @@ export function TypingArena({
                 const isActive = i === viWordIdx;
                 const classes = ['vi-word'];
                 if (res === 'ok') classes.push('done');
+                else if (res === 'corrected') classes.push('done-corrected');
                 else if (res === 'err') classes.push('done-err');
-                if (isActive) classes.push('active');
+                if (isActive) classes.push(currentError ? 'active-err' : 'active');
+
+                const isBufferOnTrack =
+                  tok.word.startsWith(viComposed) ||
+                  viComposed === tok.word ||
+                  activeTelexSeq.toLowerCase().startsWith(viRaw.toLowerCase());
 
                 return (
                   <span
                     key={`${tok.word}-${i}`}
                     ref={isActive ? activeViWordRef : null}
                     className={classes.join(' ')}
+                    title={res === 'corrected' ? 'Đã sửa lỗi' : undefined}
                   >
                     {tok.word}
                     {isActive && settings.vietnameseMode === 'telex' && viComposed && (
                       <span
-                        className={`vi-word-buffer ${
-                          tok.word.startsWith(viComposed) || viComposed === tok.word
-                            ? ''
-                            : 'mismatch'
-                        }`}
+                        className={`vi-word-buffer ${isBufferOnTrack ? '' : 'mismatch'}`}
                       >
                         {viComposed}
                       </span>
@@ -1060,18 +1117,14 @@ export function TypingArena({
                   isCurr && pendingWrongChar !== null && settings.errorMode === 'must-backspace'
                     ? pendingWrongChar
                     : null;
-                const classes = ['ch'];
-                if (status === 'correct') classes.push('ch-correct');
-                else if (status === 'error') classes.push('ch-error');
-                else if (status === 'indent') classes.push('ch-indent');
-                if (isCurr) classes.push(currentError ? 'ch-current-error' : 'ch-current');
-                if (ch === ' ') classes.push('ch-space');
-                if (ch === '\n') classes.push('ch-newline');
+                const classes = getCharClasses(ch, status, isCurr, currentError);
 
-                const typedWrongTip =
+                const charTooltip =
                   status === 'error' && typedChars[i]
                     ? `Đã gõ: "${typedChars[i] === '\n' ? '↵' : typedChars[i]}" (cần "${ch === '\n' ? '↵' : ch}")`
-                    : undefined;
+                    : status === 'corrected'
+                      ? 'Đã sửa lỗi'
+                      : undefined;
 
                 if (ch === '\n') {
                   return (
@@ -1079,7 +1132,7 @@ export function TypingArena({
                       <span
                         ref={isCurr ? activeCharRef : null}
                         className={classes.join(' ')}
-                        title={typedWrongTip}
+                        title={charTooltip}
                       >
                         {wrongDisplay ? (wrongDisplay === '\n' ? '↵' : wrongDisplay) : '↵'}
                       </span>
@@ -1092,7 +1145,7 @@ export function TypingArena({
                     key={i}
                     ref={isCurr ? activeCharRef : null}
                     className={classes.join(' ')}
-                    title={typedWrongTip}
+                    title={charTooltip}
                   >
                     {wrongDisplay ? (wrongDisplay === ' ' ? '␣' : wrongDisplay === '\n' ? '↵' : wrongDisplay) : ch}
                   </span>

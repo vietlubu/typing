@@ -346,6 +346,112 @@ button {
   background: var(--accent-soft);
 }
 
+.sound-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sound-feedback-pill {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  animation: soundToastPop 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sound-feedback-pill::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--surface);
+  border-top: 1px solid var(--border-strong);
+  border-left: 1px solid var(--border-strong);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.sound-feedback-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.sound-feedback-prefix {
+  color: var(--text-secondary);
+}
+
+.sound-feedback-value {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sound-feedback-pill.is-off .sound-feedback-dot {
+  background: var(--text-muted);
+}
+
+.sound-feedback-pill.is-off .sound-feedback-value {
+  color: var(--text-secondary);
+}
+
+@keyframes soundToastPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -4px) scale(0.96);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -2px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sound-feedback-pill {
+    animation: soundToastFade 1.65s ease forwards;
+  }
+
+  @keyframes soundToastFade {
+    0% {
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    82% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
 .main-container {
   flex: 1;
   width: 100%;

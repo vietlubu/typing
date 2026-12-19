@@ -7,6 +7,7 @@ import { TopNav } from './components/TopNav';
 import { TypingArena } from './components/TypingArena';
 import { getNextLesson } from './data/curriculum';
 import { generateDrillLesson, type DrillOptions } from './engine/drillGenerator';
+import { playKeySound } from './engine/sound';
 import {
   createEmptyProgress,
   loadProgress,
@@ -63,12 +64,13 @@ export default function App() {
   }, []);
 
   const handleCycleSound = useCallback(() => {
-    setSettings((prev) => {
-      const idx = SOUND_CYCLE.indexOf(prev.soundProfile);
-      const next = SOUND_CYCLE[(idx + 1) % SOUND_CYCLE.length];
-      return { ...prev, soundProfile: next };
-    });
-  }, []);
+    const idx = SOUND_CYCLE.indexOf(settings.soundProfile);
+    const next = SOUND_CYCLE[(idx + 1) % SOUND_CYCLE.length];
+    setSettings((prev) => ({ ...prev, soundProfile: next }));
+    if (next !== 'off') {
+      playKeySound(next, settings.soundVolume);
+    }
+  }, [settings.soundProfile, settings.soundVolume]);
 
   const handleStartLesson = useCallback((lesson: Lesson) => {
     setActiveLesson(lesson);

@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { KEYBOARD_PRESETS } from '../data/keyboardLayout';
+import { playKeySound } from '../engine/sound';
 import type {
   ErrorMode,
   KeyboardPreset,
@@ -163,7 +164,12 @@ export function SettingsModal({ settings, onUpdate, onClose }: SettingsModalProp
                 key={val}
                 type="button"
                 className={`seg-btn ${settings.soundProfile === val ? 'active' : ''}`}
-                onClick={() => onUpdate({ soundProfile: val })}
+                onClick={() => {
+                  onUpdate({ soundProfile: val });
+                  if (val !== 'off') {
+                    playKeySound(val, settings.soundVolume);
+                  }
+                }}
               >
                 {lbl}
               </button>
@@ -179,6 +185,8 @@ export function SettingsModal({ settings, onUpdate, onClose }: SettingsModalProp
                 step={0.05}
                 value={settings.soundVolume}
                 onChange={(e) => onUpdate({ soundVolume: Number(e.target.value) })}
+                onPointerUp={(e) => playKeySound(settings.soundProfile, Number(e.currentTarget.value))}
+                onKeyUp={(e) => playKeySound(settings.soundProfile, Number(e.currentTarget.value))}
                 style={{ flex: 1, accentColor: 'var(--accent)' }}
               />
               <span className="settings-hint tabular" style={{ minWidth: 36, textAlign: 'right' }}>

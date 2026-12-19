@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -38,6 +39,30 @@ export function TopNav({
 }: TopNavProps) {
   const navTab = activeRoute === 'arena' ? 'curriculum' : activeRoute;
   const presetShort = KEYBOARD_PRESETS[settings.preset].shortLabel;
+  const [showSoundFeedback, setShowSoundFeedback] = useState(false);
+  const [soundFeedbackKey, setSoundFeedbackKey] = useState(0);
+  const soundTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (soundTimerRef.current !== null) {
+        window.clearTimeout(soundTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSoundClick = () => {
+    onCycleSound();
+    setShowSoundFeedback(true);
+    setSoundFeedbackKey((k) => k + 1);
+    if (soundTimerRef.current !== null) {
+      window.clearTimeout(soundTimerRef.current);
+    }
+    soundTimerRef.current = window.setTimeout(() => {
+      setShowSoundFeedback(false);
+      soundTimerRef.current = null;
+    }, 1650);
+  };
 
   return (
     <header className="top-nav">
@@ -83,15 +108,31 @@ export function TopNav({
         </nav>
 
         <div className="nav-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onCycleSound}
-            title={`Âm thanh: ${SOUND_LABELS[settings.soundProfile]} (nhấn để đổi)`}
-            aria-label={`Âm thanh ${SOUND_LABELS[settings.soundProfile]}`}
-          >
-            {settings.soundProfile === 'off' ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          </button>
+          <div className="sound-btn-wrap">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleSoundClick}
+              title={`Âm thanh: ${SOUND_LABELS[settings.soundProfile]} (nhấn để đổi)`}
+              aria-label={`Âm thanh ${SOUND_LABELS[settings.soundProfile]}`}
+            >
+              {settings.soundProfile === 'off' ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+            {showSoundFeedback && (
+              <div
+                key={soundFeedbackKey}
+                className={`sound-feedback-pill ${settings.soundProfile === 'off' ? 'is-off' : ''}`}
+                role="status"
+                aria-live="polite"
+              >
+                <span className="sound-feedback-dot" aria-hidden="true" />
+                <span className="sound-feedback-prefix">Âm thanh:</span>
+                <span className="sound-feedback-value">
+                  {SOUND_LABELS[settings.soundProfile]}
+                </span>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

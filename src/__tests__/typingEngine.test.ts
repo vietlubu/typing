@@ -4,6 +4,7 @@ import {
   calculateAccuracy,
   calculateNetWpm,
   calculateStars,
+  getStarHint,
   getWeakestKeys,
   recordKeySample,
   skipLeadingIndentation,
@@ -127,18 +128,96 @@ describe('typingEngine & Colemak-DH Matrix remapper', () => {
     expect(upperD.shiftFinger).toBe('RP');
   });
 
-  it('calculates WPM, accuracy, star ratings, and skips code indentation', () => {
+  it('calculates WPM, accuracy, beginner-friendly star ratings, and skips code indentation', () => {
     expect(calculateNetWpm(250, 60000)).toBe(50);
     expect(calculateAccuracy(95, 5)).toBe(95);
-    expect(calculateStars(36, 98, 30, 92)).toBe(5);
-    expect(calculateStars(31, 94, 30, 92)).toBe(4);
-    expect(calculateStars(25, 92, 30, 92)).toBe(3);
-    expect(calculateStars(18, 92, 30, 92)).toBe(2);
-    expect(calculateStars(20, 70, 30, 92)).toBe(1);
+
+    // Exact target hits earn 5 stars
+    expect(calculateStars(30, 92, 30, 92)).toBe(5);
+    expect(calculateStars(20, 90, 20, 90)).toBe(5);
+
+    // User's Lesson 1 scenario (28 WPM, 89.2% CX) earns 4 stars under both 90% and 92% targets
+    expect(calculateStars(28, 89.2, 20, 90)).toBe(4);
+    expect(calculateStars(28, 89.2, 20, 92)).toBe(4);
+
+    // Careful slow beginner
+    expect(calculateStars(15, 92, 20, 90)).toBe(4);
+    expect(calculateStars(10, 92, 20, 90)).toBe(3);
+
+    // Balanced pass
+    expect(calculateStars(15, 85, 20, 90)).toBe(3);
+
+    // Fast & sloppy
+    expect(calculateStars(30, 80, 20, 90)).toBe(2);
+
+    // Heavy errors
+    expect(calculateStars(12, 70, 20, 90)).toBe(1);
 
     const code = 'fn() {\n    return 1;\n}';
     expect(skipLeadingIndentation(code, 7)).toBe(11);
     expect(skipLeadingIndentation(code, 3)).toBe(3);
+  });
+
+  it('keeps calculateStars strictly monotonic across WPM and accuracy grids', () => {
+    for (const [targetWpm, minAccuracy] of [
+      [20, 90],
+      [28, 92],
+      [34, 93],
+    ]) {
+      for (let acc = 60; acc <= 100; acc++) {
+        let prevByWpm = 0;
+        for (let wpm = 0; wpm <= 60; wpm += 2) {
+          const stars = calculateStars(wpm, acc, targetWpm, minAccuracy);
+          expect(stars).toBeGreaterThanOrEqual(prevByWpm);
+          prevByWpm = stars;
+        }
+      }
+      for (let wpm = 0; wpm <= 60; wpm += 2) {
+        let prevByAcc = 0;
+        for (let acc = 60; acc <= 100; acc++) {
+          const stars = calculateStars(wpm, acc, targetWpm, minAccuracy);
+          expect(stars).toBeGreaterThanOrEqual(prevByAcc);
+          prevByAcc = stars;
+        }
+      }
+    }
+  });
+
+  it('returns clear Vietnamese star hints across all 5 star tiers', () => {
+    // 5 stars
+    expect(getStarHint(20, 90, 20, 90)).toContain('Đạt trọn mục tiêu bài học');
+    // 4 stars (missing accuracy)
+    expect(getStarHint(28, 89.2, 20, 90)).toBe(
+      'Chỉ thiếu 0.8% chính xác để đạt 5 sao (MT 90%)',
+    );
+    // 4 stars (missing WPM)
+    expect(getStarHint(15, 92, 20, 90)).toBe(
+      'Chính xác đạt chuẩn — tăng thêm 5 WPM để đạt 5 sao (MT 20 WPM)',
+    );
+    // 3 stars (accuracy met, slow WPM)
+    expect(getStarHint(10, 92, 20, 90)).toBe(
+      'Gõ rất chắc tay! Đạt 15 WPM để lên 4 sao, 20 WPM để đạt 5 sao',
+    );
+    // 3 stars (fast WPM, below fourStarAccuracy)
+    expect(getStarHint(25, 83, 20, 90)).toBe(
+      'Tốc độ tốt — nâng chính xác lên 86% (4 sao) hoặc 90% (5 sao)',
+    );
+    // 3 stars (balanced)
+    expect(getStarHint(15, 86, 20, 90)).toBe(
+      'Đạt 20 WPM & 90% CX để đạt 5 sao',
+    );
+    // 2 stars (below threeStarAccuracy)
+    expect(getStarHint(30, 80, 20, 90)).toBe(
+      'Giảm tốc nhẹ để nâng chính xác lên 82% (3 sao) hoặc 90% (5 sao)',
+    );
+    // 2 stars (accuracy >= threeStarAccuracy, low WPM)
+    expect(getStarHint(8, 83, 20, 90)).toBe(
+      'Tăng nhịp lên 10 WPM với chính xác 86% để lên 3 sao',
+    );
+    // 1 star
+    expect(getStarHint(12, 70, 20, 90)).toBe(
+      'Ưu tiên gõ chậm và đúng ngón — đạt ≥ 75% CX để lên 2 sao',
+    );
   });
 
   it('tracks key samples, clamps pauses > 2500ms, and detects weakest keys', () => {

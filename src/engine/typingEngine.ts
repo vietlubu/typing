@@ -20,8 +20,31 @@ export function calculateAccuracy(correctHits: number, errorHits: number): numbe
   return Math.round((correctHits / total) * 1000) / 10;
 }
 
+export interface StarThresholds {
+  fiveStarWpm: number;
+  fiveStarAccuracy: number;
+  fourStarWpm: number;
+  fourStarAccuracy: number;
+  threeStarWpm: number;
+  threeStarAccuracy: number;
+  twoStarAccuracy: number;
+}
+
+export function getStarThresholds(targetWpm: number, minAccuracy: number): StarThresholds {
+  return {
+    fiveStarWpm: targetWpm,
+    fiveStarAccuracy: minAccuracy,
+    fourStarWpm: Math.round(targetWpm * 0.75),
+    fourStarAccuracy: Math.min(minAccuracy, Math.max(75, minAccuracy - 4)),
+    threeStarWpm: Math.round(targetWpm * 0.5),
+    threeStarAccuracy: Math.min(minAccuracy, Math.max(72, minAccuracy - 8)),
+    twoStarAccuracy: Math.min(minAccuracy, Math.max(70, minAccuracy - 15)),
+  };
+}
+
 /**
- * Calculates an EdClub-style 0..5 star rating based on targetWpm and minAccuracy.
+ * Calculates a beginner-friendly 1..5 star rating where meeting both stated
+ * lesson targets (targetWpm & minAccuracy) earns 5 stars.
  */
 export function calculateStars(
   wpm: number,
@@ -29,15 +52,71 @@ export function calculateStars(
   targetWpm: number,
   minAccuracy: number,
 ): number {
-  if (accuracy < Math.max(75, minAccuracy - 12)) return 1;
-  if (accuracy < minAccuracy) {
-    return wpm >= targetWpm * 0.8 ? 2 : 1;
+  const t = getStarThresholds(targetWpm, minAccuracy);
+
+  // 5★: Đạt trọn mục tiêu bài học (không yêu cầu hoàn hảo 98-100%)
+  if (wpm >= t.fiveStarWpm && accuracy >= t.fiveStarAccuracy) return 5;
+
+  // 4★: Đạt 1 mục tiêu và sát mục tiêu còn lại
+  if (accuracy >= t.fiveStarAccuracy && wpm >= t.fourStarWpm) return 4;
+  if (wpm >= t.fiveStarWpm && accuracy >= t.fourStarAccuracy) return 4;
+
+  // 3★: Hoàn thành tốt (chậm mà chắc, hoặc cân bằng tốc độ & chính xác)
+  if (accuracy >= t.fiveStarAccuracy) return 3;
+  if (accuracy >= t.fourStarAccuracy && wpm >= t.threeStarWpm) return 3;
+  if (accuracy >= t.threeStarAccuracy && wpm >= t.fourStarWpm) return 3;
+
+  // 2★: Hoàn thành bài, cần cải thiện thêm tốc độ hoặc giảm lỗi
+  if (accuracy >= t.threeStarAccuracy) return 2;
+  if (accuracy >= t.twoStarAccuracy && wpm >= t.threeStarWpm) return 2;
+
+  // 1★: Còn nhiều lỗi — ưu tiên gõ chậm đúng ngón
+  return 1;
+}
+
+/**
+ * Returns a concise Vietnamese hint explaining the star rating and what is needed next.
+ */
+export function getStarHint(
+  wpm: number,
+  accuracy: number,
+  targetWpm: number,
+  minAccuracy: number,
+): string {
+  const t = getStarThresholds(targetWpm, minAccuracy);
+  const stars = calculateStars(wpm, accuracy, targetWpm, minAccuracy);
+
+  if (stars === 5) {
+    return 'Đạt trọn mục tiêu bài học — sẵn sàng sang bài tiếp theo!';
   }
-  // Accuracy meets or exceeds minAccuracy
-  if (wpm >= targetWpm * 1.15 && accuracy >= Math.min(99, minAccuracy + 4)) return 5;
-  if (wpm >= targetWpm && accuracy >= minAccuracy + 1) return 4;
-  if (wpm >= targetWpm * 0.8) return 3;
-  return 2;
+
+  if (stars === 4) {
+    if (accuracy < t.fiveStarAccuracy) {
+      const gap = Math.round((t.fiveStarAccuracy - accuracy) * 10) / 10;
+      return `Chỉ thiếu ${gap}% chính xác để đạt 5 sao (MT ${t.fiveStarAccuracy}%)`;
+    }
+    const gap = t.fiveStarWpm - wpm;
+    return `Chính xác đạt chuẩn — tăng thêm ${gap} WPM để đạt 5 sao (MT ${t.fiveStarWpm} WPM)`;
+  }
+
+  if (stars === 3) {
+    if (accuracy >= t.fiveStarAccuracy) {
+      return `Gõ rất chắc tay! Đạt ${t.fourStarWpm} WPM để lên 4 sao, ${t.fiveStarWpm} WPM để đạt 5 sao`;
+    }
+    if (wpm >= t.fiveStarWpm) {
+      return `Tốc độ tốt — nâng chính xác lên ${t.fourStarAccuracy}% (4 sao) hoặc ${t.fiveStarAccuracy}% (5 sao)`;
+    }
+    return `Đạt ${t.fiveStarWpm} WPM & ${t.fiveStarAccuracy}% CX để đạt 5 sao`;
+  }
+
+  if (stars === 2) {
+    if (accuracy < t.threeStarAccuracy) {
+      return `Giảm tốc nhẹ để nâng chính xác lên ${t.threeStarAccuracy}% (3 sao) hoặc ${t.fiveStarAccuracy}% (5 sao)`;
+    }
+    return `Tăng nhịp lên ${t.threeStarWpm} WPM với chính xác ${t.fourStarAccuracy}% để lên 3 sao`;
+  }
+
+  return `Ưu tiên gõ chậm và đúng ngón — đạt ≥ ${t.twoStarAccuracy}% CX để lên 2 sao`;
 }
 
 /**

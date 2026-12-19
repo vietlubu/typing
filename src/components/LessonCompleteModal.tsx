@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowRight, RotateCcw, Star, Target } from 'lucide-react';
-import { formatDuration } from '../engine/typingEngine';
+import { formatDuration, getStarHint } from '../engine/typingEngine';
 import type { Lesson, SessionRecord } from '../types';
 
 interface LessonCompleteModalProps {
@@ -44,17 +44,25 @@ export function LessonCompleteModal({
 
   const metAccuracy = session.accuracy >= lesson.minAccuracy;
   const metWpm = session.wpm >= lesson.targetWpm;
+  const starHint = getStarHint(
+    session.wpm,
+    session.accuracy,
+    lesson.targetWpm,
+    lesson.minAccuracy,
+  );
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="complete-title">
       <div className="modal-card" style={{ maxWidth: 500 }}>
         <div style={{ textAlign: 'center' }}>
           <h2 id="complete-title" className="modal-title" style={{ fontSize: 22 }}>
-            {session.stars >= 4
+            {session.stars === 5
               ? 'Xuất sắc!'
-              : session.stars === 3
-                ? 'Hoàn thành tốt!'
-                : 'Đã hoàn thành bài!'}
+              : session.stars === 4
+                ? 'Rất tốt!'
+                : session.stars === 3
+                  ? 'Hoàn thành tốt!'
+                  : 'Đã hoàn thành bài!'}
           </h2>
           <p className="arena-sub" style={{ marginTop: 4 }}>{lesson.title}</p>
         </div>
@@ -72,6 +80,8 @@ export function LessonCompleteModal({
             />
           ))}
         </div>
+
+        <p className="complete-star-hint">{starHint}</p>
 
         <div className="complete-stats">
           <div className="complete-stat">

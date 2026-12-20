@@ -75,6 +75,9 @@ class MockAudioContext {
       this.state = 'running';
     }
   });
+  close = vi.fn(async () => {
+    this.state = 'closed';
+  });
 
   constructor(_options?: AudioContextOptions) {
     this.state = MockAudioContext.nextInitialState;
@@ -174,6 +177,8 @@ describe('sound engine', () => {
     MockAudioContext.resumeImpl = null;
     vi.stubGlobal('window', {
       AudioContext: MockAudioContext,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     });
     vi.stubGlobal('document', {
       visibilityState: 'visible',
@@ -240,6 +245,20 @@ describe('sound engine', () => {
     expect(playGain.disconnect).toHaveBeenCalledTimes(1);
   });
 
+  it('uses ultrasonic keepalive oscillator at 19.8 kHz (48 kHz SR) with smooth ramp to 0.004', () => {
+    playKeySound('thock', 0.6);
+
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx.oscillators).toHaveLength(1);
+    const keepaliveOsc = ctx.oscillators[0];
+    const keepaliveGain = keepaliveOsc.connectedTo[0] as MockGainNode;
+
+    expect(keepaliveOsc.type).toBe('sine');
+    expect(keepaliveOsc.frequency.value).toBe(19_800);
+    expect(keepaliveGain.gain.setValueAtTime).toHaveBeenCalledWith(0.0001, ctx.currentTime);
+    expect(keepaliveGain.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.004, ctx.currentTime + 0.04);
+  });
+
   it('defers playback until suspended or interrupted context resumes and uses post-resume currentTime', async () => {
     for (const initialState of ['suspended', 'interrupted'] as const) {
       __resetSoundEngineForTests();
@@ -271,11 +290,36 @@ describe('sound engine', () => {
     }
   });
 
-  it('drops stale deferred sounds if resume resolves after 250ms', async () => {
+  it('plays resume delayed 400ms and drops stale deferred sounds after 800ms', async () => {
     vi.useFakeTimers();
     MockAudioContext.nextInitialState = 'suspended';
 
     let resolveResume!: () => void;
+    MockAudioContext.resumeImpl = (ctx) =>
+      new Promise<void>((resolve) => {
+        resolveResume = () => {
+          ctx.state = 'running';
+          ctx.currentTime = 5.0;
+          resolve();
+        };
+      });
+
+    playKeySound('soft', 0.6);
+    const ctx1 = MockAudioContext.instances[0];
+    expect(ctx1.bufferSources).toHaveLength(0);
+
+    vi.advanceTimersByTime(400);
+    resolveResume();
+    await flushMicrotasks();
+
+    expect(ctx1.bufferSources).toHaveLength(1);
+    expect(ctx1.bufferSources[0].startedAt).toBeGreaterThan(5.0);
+
+    // Now test > 800ms stale resume drop
+    __resetSoundEngineForTests();
+    MockAudioContext.instances = [];
+    MockAudioContext.nextInitialState = 'suspended';
+
     MockAudioContext.resumeImpl = (ctx) =>
       new Promise<void>((resolve) => {
         resolveResume = () => {
@@ -286,14 +330,64 @@ describe('sound engine', () => {
       });
 
     playKeySound('soft', 0.6);
-    const ctx = MockAudioContext.instances[0];
-    expect(ctx.bufferSources).toHaveLength(0);
+    const ctx2 = MockAudioContext.instances[0];
+    expect(ctx2.bufferSources).toHaveLength(0);
 
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(900);
     resolveResume();
     await flushMicrotasks();
 
+    expect(ctx2.bufferSources).toHaveLength(0);
+  });
+
+  it('unblocks a hung resume() promise after 600ms so subsequent calls can retry', async () => {
+    vi.useFakeTimers();
+    MockAudioContext.nextInitialState = 'suspended';
+
+    let callCount = 0;
+    MockAudioContext.resumeImpl = (ctx) => {
+      callCount += 1;
+      if (callCount === 1) {
+        // First resume hangs forever
+        return new Promise<void>(() => {});
+      }
+      ctx.state = 'running';
+      ctx.currentTime = 3.0;
+      return Promise.resolve();
+    };
+
+    playKeySound('thock', 0.6);
+    const ctx = MockAudioContext.instances[0];
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
     expect(ctx.bufferSources).toHaveLength(0);
+
+    // Advance past RESUME_TIMEOUT_MS (600ms)
+    vi.advanceTimersByTime(650);
+
+    // Subsequent call should retry resume() instead of awaiting the hung promise forever
+    playKeySound('thock', 0.6);
+    await flushMicrotasks();
+
+    expect(ctx.resume).toHaveBeenCalledTimes(2);
+    expect(ctx.bufferSources).toHaveLength(1);
+    expect(ctx.bufferSources[0].startedAt).toBeGreaterThan(3.0);
+  });
+
+  it('recycles AudioContext when clock is frozen while state reports running', () => {
+    vi.useFakeTimers();
+    playKeySound('thock', 0.6);
+    const firstCtx = MockAudioContext.instances[0];
+    expect(firstCtx.bufferSources).toHaveLength(1);
+
+    // Over 1s of wall time passes, but firstCtx.currentTime does not advance
+    vi.advanceTimersByTime(1500);
+    playKeySound('thock', 0.6);
+
+    expect(firstCtx.close).toHaveBeenCalledTimes(1);
+    expect(MockAudioContext.instances).toHaveLength(2);
+    const secondCtx = MockAudioContext.instances[1];
+    expect(secondCtx.bufferSources).toHaveLength(1);
+    expect(secondCtx.createdBuffers).toHaveLength(1);
   });
 
   it('recreates AudioContext when previous context is closed', () => {
@@ -356,7 +450,7 @@ describe('sound engine', () => {
     expect(asyncCtx.oscillators).toHaveLength(5);
   });
 
-  it('unlockAudio resumes a suspended context without throwing or starting keepalive', async () => {
+  it('unlockAudio resumes a suspended context and primes the ultrasonic keepalive', async () => {
     MockAudioContext.nextInitialState = 'suspended';
     expect(() => unlockAudio()).not.toThrow();
 
@@ -366,6 +460,10 @@ describe('sound engine', () => {
 
     await flushMicrotasks();
     expect(ctx.state).toBe('running');
-    expect(ctx.oscillators).toHaveLength(0);
+    expect(ctx.oscillators).toHaveLength(1);
+    const keepaliveOsc = ctx.oscillators[0];
+    const keepaliveGain = keepaliveOsc.connectedTo[0] as MockGainNode;
+    expect(keepaliveOsc.frequency.value).toBe(19_800);
+    expect(keepaliveGain.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.004, ctx.currentTime + 0.04);
   });
 });

@@ -3,13 +3,21 @@ import type { SoundProfile } from '../types';
 type SoundBufferKind = Exclude<SoundProfile, 'off'> | 'error';
 
 const LOOKAHEAD_SEC = 0.005;
-const RESUME_MAX_DELAY_MS = 250;
-const KEEPALIVE_IDLE_MS = 45_000;
+const RESUME_MAX_DELAY_MS = 800;
+const RESUME_TIMEOUT_MS = 600;
+const KEEPALIVE_IDLE_MS = 180_000;
+// ~-48 dBFS peak / -51 dBFS RMS: above typical -60..-72 dBFS HDMI/DP monitor silence gates,
+// yet completely inaudible at ultrasonic frequency.
+const KEEPALIVE_GAIN = 0.004;
+const KEEPALIVE_MAX_FREQ = 19_800;
+const FROZEN_CLOCK_WALL_MS = 1_000;
+const FROZEN_CLOCK_MIN_ADVANCE_SEC = 0.02;
 const COMPLETE_NOTES = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
 
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let resumePromise: Promise<void> | null = null;
+let resumeTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let cachedSampleRate = 0;
 const bufferCache = new Map<SoundBufferKind, AudioBuffer>();
 
@@ -17,10 +25,31 @@ let keepaliveOsc: OscillatorNode | null = null;
 let keepaliveGain: GainNode | null = null;
 let keepaliveIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let visibilityListenerBound = false;
+let focusListenerBound = false;
+let hasPlayedOnce = false;
+let lastClockWallMs = 0;
+let lastClockCtxTime = 0;
 
 function handleVisibilityChange(): void {
-  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+  if (typeof document === 'undefined') return;
+  if (document.visibilityState === 'hidden') {
     stopKeepalive();
+    lastClockWallMs = 0;
+  } else if (document.visibilityState === 'visible' && hasPlayedOnce) {
+    unlockAudio();
+  }
+}
+
+function handleWindowFocus(): void {
+  if (hasPlayedOnce) {
+    unlockAudio();
+  }
+}
+
+function clearResumeTimeout(): void {
+  if (resumeTimeoutTimer !== null) {
+    globalThis.clearTimeout(resumeTimeoutTimer);
+    resumeTimeoutTimer = null;
   }
 }
 
@@ -54,11 +83,14 @@ function stopKeepalive(): void {
 
 function resetAudioGraphState(): void {
   stopKeepalive();
+  clearResumeTimeout();
   audioCtx = null;
   masterGain = null;
   resumePromise = null;
   cachedSampleRate = 0;
   bufferCache.clear();
+  lastClockWallMs = 0;
+  lastClockCtxTime = 0;
 }
 
 function touchKeepalive(ctx: AudioContext): void {
@@ -70,9 +102,14 @@ function touchKeepalive(ctx: AudioContext): void {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.value = 24;
-      // ~-86 dB inaudible sub-bass tone with zero DC offset keeps CoreAudio / Bluetooth awake
-      gain.gain.value = 0.00005;
+      osc.frequency.value = Math.min(KEEPALIVE_MAX_FREQ, ctx.sampleRate * 0.44);
+      const now = ctx.currentTime;
+      try {
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(KEEPALIVE_GAIN, now + 0.04);
+      } catch {
+        gain.gain.value = KEEPALIVE_GAIN;
+      }
       osc.connect(gain);
       gain.connect(masterGain);
       osc.start();
@@ -119,23 +156,75 @@ function getOrCreateContext(): AudioContext | null {
     visibilityListenerBound = true;
   }
 
+  if (!focusListenerBound && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', handleWindowFocus);
+    focusListenerBound = true;
+  }
+
   return audioCtx;
+}
+
+function isContextClockFrozen(ctx: AudioContext, nowMs: number): boolean {
+  return (
+    lastClockWallMs > 0 &&
+    nowMs - lastClockWallMs >= FROZEN_CLOCK_WALL_MS &&
+    ctx.currentTime - lastClockCtxTime < FROZEN_CLOCK_MIN_ADVANCE_SEC
+  );
+}
+
+function recycleContext(): AudioContext | null {
+  const deadCtx = audioCtx;
+  if (deadCtx && typeof deadCtx.close === 'function') {
+    try {
+      deadCtx.close().catch(() => {});
+    } catch {
+      // ignore close errors
+    }
+  }
+  resetAudioGraphState();
+  return getOrCreateContext();
 }
 
 function startResume(ctx: AudioContext): Promise<void> {
   if (!resumePromise) {
-    resumePromise = ctx
+    const pending = ctx
       .resume()
       .catch(() => {})
       .finally(() => {
-        resumePromise = null;
+        if (resumePromise === pending) {
+          resumePromise = null;
+          clearResumeTimeout();
+        }
       });
+    resumePromise = pending;
+
+    clearResumeTimeout();
+    resumeTimeoutTimer = globalThis.setTimeout(() => {
+      if (resumePromise === pending) {
+        resumePromise = null;
+      }
+      resumeTimeoutTimer = null;
+    }, RESUME_TIMEOUT_MS);
   }
   return resumePromise;
 }
 
-function ensureContextRunning(ctx: AudioContext, onReady: (readyCtx: AudioContext) => void): void {
+function ensureContextRunning(
+  ctx: AudioContext,
+  onReady: (readyCtx: AudioContext) => void,
+  retrying = false,
+): void {
   if (ctx.state === 'running') {
+    const nowMs = Date.now();
+    if (!retrying && isContextClockFrozen(ctx, nowMs)) {
+      const fresh = recycleContext();
+      if (fresh) {
+        ensureContextRunning(fresh, onReady, true);
+      }
+      return;
+    }
+    lastClockWallMs = nowMs;
+    lastClockCtxTime = ctx.currentTime;
     touchKeepalive(ctx);
     onReady(ctx);
     return;
@@ -143,10 +232,13 @@ function ensureContextRunning(ctx: AudioContext, onReady: (readyCtx: AudioContex
 
   // Covers both 'suspended' and Safari/WebKit's 'interrupted' state
   if (ctx.state !== 'closed') {
+    lastClockWallMs = 0;
     const requestedAt = Date.now();
     startResume(ctx).then(() => {
       if (ctx !== audioCtx || ctx.state !== 'running') return;
       if (Date.now() - requestedAt > RESUME_MAX_DELAY_MS) return;
+      lastClockWallMs = Date.now();
+      lastClockCtxTime = ctx.currentTime;
       touchKeepalive(ctx);
       onReady(ctx);
     });
@@ -154,11 +246,23 @@ function ensureContextRunning(ctx: AudioContext, onReady: (readyCtx: AudioContex
 }
 
 export function unlockAudio(): void {
-  if (audioCtx && audioCtx.state === 'running') return;
+  hasPlayedOnce = true;
   const ctx = getOrCreateContext();
   if (!ctx) return;
-  if (ctx.state !== 'running' && ctx.state !== 'closed') {
-    startResume(ctx);
+
+  if (ctx.state === 'running') {
+    touchKeepalive(ctx);
+    return;
+  }
+
+  if (ctx.state !== 'closed') {
+    lastClockWallMs = 0;
+    startResume(ctx).then(() => {
+      if (ctx !== audioCtx || ctx.state !== 'running') return;
+      lastClockWallMs = Date.now();
+      lastClockCtxTime = ctx.currentTime;
+      touchKeepalive(ctx);
+    });
   }
 }
 
@@ -206,7 +310,7 @@ function getSoundBuffer(ctx: AudioContext, kind: SoundBufferKind): AudioBuffer {
       let noise = 0;
       if (t <= 0.007) {
         lcg = (Math.imul(lcg, 1664525) + 1013904223) >>> 0;
-        const white = lcg / 0xffffffff * 2 - 1;
+        const white = (lcg / 0xffffffff) * 2 - 1;
         lpState += lpCoeff * (white - lpState);
         noise = lpState * Math.exp(-t / 0.002) * 0.08;
       }
@@ -266,6 +370,7 @@ function getSoundBuffer(ctx: AudioContext, kind: SoundBufferKind): AudioBuffer {
 }
 
 function playBufferedSound(kind: SoundBufferKind, volume: number, playbackRate: number): void {
+  hasPlayedOnce = true;
   const ctx = getOrCreateContext();
   if (!ctx) return;
 
@@ -303,6 +408,7 @@ export function playErrorSound(profile: SoundProfile, volume = 0.6): void {
 
 export function playCompleteSound(profile: SoundProfile, volume = 0.6): void {
   if (profile === 'off' || volume <= 0) return;
+  hasPlayedOnce = true;
   const ctx = getOrCreateContext();
   if (!ctx) return;
 
@@ -338,8 +444,13 @@ export function playCompleteSound(profile: SoundProfile, volume = 0.6): void {
 
 export function __resetSoundEngineForTests(): void {
   resetAudioGraphState();
+  hasPlayedOnce = false;
   if (visibilityListenerBound && typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   }
   visibilityListenerBound = false;
+  if (focusListenerBound && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('focus', handleWindowFocus);
+  }
+  focusListenerBound = false;
 }

@@ -60,7 +60,7 @@ export function CurriculumView({ progress, onStartLesson }: CurriculumViewProps)
           <div>
             <h1 className="page-title">Lộ trình Colemak-DH Split</h1>
             <p className="page-subtitle">
-              36 bài học đi từ hàng giữa A R S T G · M N E I O đến cặp phím D/H, lập trình và tiếng Việt Telex trên bàn phím chia đôi.
+              {CURRICULUM_LESSONS.length} bài học đi từ hàng giữa A R S T G · M N E I O đến cặp phím D/H, lập trình và tiếng Việt Telex trên bàn phím chia đôi.
             </p>
           </div>
 

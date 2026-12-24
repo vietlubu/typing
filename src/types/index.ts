@@ -76,10 +76,10 @@ export interface TargetKeyHint {
 export interface Lesson {
   id: string;
   sectionId: string;
-  index: number; // 1..36 global lesson index
+  index: number; // 1-based position in the curriculum
   title: string;
   subtitle: string;
-  newKeys: string[]; // lowercase keys introduced in this lesson
+  newKeys: string[]; // lowercase keys introduced in this lesson ('shift' for capitals)
   targetWpm: number;
   minAccuracy: number;
   mode: LessonMode;

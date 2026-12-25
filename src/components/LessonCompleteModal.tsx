@@ -30,10 +30,10 @@ export function LessonCompleteModal({
         e.preventDefault();
         if (hasNextLesson) onNext();
         else onRetry();
-      } else if (e.key === 'Tab') {
+      } else if (e.key === ' ' || e.key === 'Tab') {
         e.preventDefault();
         onRetry();
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Backspace' || e.key === 'Escape') {
         e.preventDefault();
         onBack();
       }
@@ -150,15 +150,15 @@ export function LessonCompleteModal({
         )}
 
         <div className="complete-actions">
-          <button type="button" className="btn" onClick={onBack}>
+          <button type="button" className="btn" onClick={onBack} title="Phím tắt: Backspace">
             {lesson.isCustomDrill ? 'Phòng luyện' : 'Lộ trình'}
           </button>
-          <button type="button" className="btn" onClick={onRetry}>
+          <button type="button" className="btn" onClick={onRetry} title="Phím tắt: Space">
             <RotateCcw size={14} />
             Luyện lại
           </button>
           {hasNextLesson && (
-            <button type="button" className="btn btn-primary" onClick={onNext}>
+            <button type="button" className="btn btn-primary" onClick={onNext} title="Phím tắt: Enter">
               {lesson.isCustomDrill ? 'Bài luyện mới' : 'Bài tiếp theo'}
               <ArrowRight size={15} />
             </button>

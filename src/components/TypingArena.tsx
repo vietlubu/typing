@@ -967,11 +967,21 @@ export function TypingArena({
             </>
           )}
 
-          {settings.emulateColemakFromQwerty && (
-            <span className="mode-badge review" title="Đang giả lập Colemak-DH từ phím QWERTY">
-              Giả lập QWERTY → DH
-            </span>
-          )}
+          <button
+            type="button"
+            className={`seg-btn ${settings.emulateColemakFromQwerty ? 'active' : ''}`}
+            onClick={(e) => {
+              onUpdateSettings({ emulateColemakFromQwerty: !settings.emulateColemakFromQwerty });
+              e.currentTarget.blur();
+            }}
+            title={
+              settings.emulateColemakFromQwerty
+                ? 'Đang giả lập Colemak-DH từ phím QWERTY — nhấn để tắt'
+                : 'Bật giả lập Colemak-DH từ bàn phím QWERTY'
+            }
+          >
+            Giả lập QWERTY → DH
+          </button>
         </div>
 
         <div className="arena-controls-group">
